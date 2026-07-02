@@ -25,41 +25,28 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
     @Published var isReceivingData: Bool = false
     @Published var isLookingAway: Bool = false
     @Published var countdownValue: Int = 0  // 3, 2, 1, 0 (0 = no countdown)
+
+    /// Clamped head position in degrees, for the visualizer and menu bar icon
+    @Published var pose = HeadPose()
+
     private var needsRecenter: Bool = false
     private var countdownTimer: Timer?
-    private var canTriggerLeft: Bool = true
-    private var canTriggerRight: Bool = true
 
-    // For visualizer
-    @Published var currentPitch: Double = 0.0
-    @Published var currentYaw: Double = 0.0
-    @Published var currentRoll: Double = 0.0
+    // Gesture-detection state machines
+    private var smoother = AngleSmoother()
+    private var scrollAccumulator = ScrollAccumulator()
+    private var rollClick = RollClickDetector()
+    private var headshake = HeadshakeDetector()
+    private var sneezeGuard = SneezeGuard(now: Date())
 
+    // Single-monitor calibration reference
     private var referencePitch: Double = 0.0
     private var referenceYaw: Double = 0.0
     private var referenceRoll: Double = 0.0
 
-    private var smoothedPitch: Double = 0.0
-    private var smoothedYaw: Double = 0.0
-    private var smoothedRoll: Double = 0.0
-
-    // Fractional scroll accumulation for sub-pixel precision
-    private var accumulatedScrollY: Double = 0.0
-    private var accumulatedScrollX: Double = 0.0
-
     // UI update throttling
     private var lastUIUpdateTime: Date = Date()
     private let uiUpdateInterval: TimeInterval = 0.033 // ~30fps for visualizer
-
-    // Safety
-    private var lastActionTime: Date = Date()
-    private let sneezeGuardDuration: TimeInterval = 1.0
-
-    // Headshake detection
-    private var yawHistory: [(time: Date, value: Double)] = []
-    private let headshakeWindow: TimeInterval = 0.6  // Detection window
-    private let headshakeThreshold: Double = 15.0 * .pi / 180.0  // Min yaw change
-    private var lastHeadshakeTime: Date = .distantPast
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -84,51 +71,6 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         MonitorManager.shared.onUncalibratedMonitorEntered = { [weak self] in
             guard let self = self, self.settings.multiMonitorMode, self.isActive else { return }
             self.startCenteringCountdown()
-        }
-    }
-
-    /// Detects quick left-right-left or right-left-right head shake
-    /// Uses raw yaw (not calibrated) so it works even when uncalibrated
-    private func detectHeadshake(rawYaw: Double) {
-        let now = Date()
-
-        // Add raw yaw to history (not calibrated, so works anywhere)
-        yawHistory.append((time: now, value: rawYaw))
-
-        // Remove old entries outside the window
-        yawHistory.removeAll { now.timeIntervalSince($0.time) > headshakeWindow }
-
-        // Need at least 3 points for a shake pattern
-        guard yawHistory.count >= 3 else { return }
-
-        // Prevent rapid re-triggering
-        guard now.timeIntervalSince(lastHeadshakeTime) > 1.0 else { return }
-
-        // Find direction changes (peaks and valleys)
-        var directionChanges = 0
-        var lastDirection: Int = 0  // -1 = left, 1 = right, 0 = unknown
-
-        for i in 1..<yawHistory.count {
-            let delta = yawHistory[i].value - yawHistory[i-1].value
-
-            if abs(delta) > headshakeThreshold * 0.3 {
-                let direction = delta > 0 ? 1 : -1
-                if lastDirection != 0 && direction != lastDirection {
-                    directionChanges += 1
-                }
-                lastDirection = direction
-            }
-        }
-
-        // 2+ direction changes = shake detected
-        if directionChanges >= 2 {
-            lastHeadshakeTime = now
-            yawHistory.removeAll()
-
-            // Trigger recenter
-            DispatchQueue.main.async {
-                self.startCenteringCountdown()
-            }
         }
     }
 
@@ -164,12 +106,8 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         }
 
         // Reset visualizer immediately
-        currentPitch = 0.0
-        currentYaw = 0.0
-        currentRoll = 0.0
-        smoothedPitch = 0.0
-        smoothedYaw = 0.0
-        smoothedRoll = 0.0
+        pose = HeadPose()
+        smoother.reset()
 
         // Start countdown for centering
         startCenteringCountdown()
@@ -228,22 +166,10 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         }
 
         // Reset smoothed values to prevent sluggish response after recenter
-        smoothedPitch = 0.0
-        smoothedYaw = 0.0
-        smoothedRoll = 0.0
+        smoother.reset()
 
         // Reset visualizer
-        currentPitch = 0.0
-        currentYaw = 0.0
-        currentRoll = 0.0
-    }
-
-    /// Normalizes an angle difference to the range [-π, π] to handle wrap-around
-    private func normalizeAngle(_ angle: Double) -> Double {
-        var normalized = angle
-        while normalized > .pi { normalized -= 2 * .pi }
-        while normalized < -.pi { normalized += 2 * .pi }
-        return normalized
+        pose = HeadPose()
     }
 
     /// Checks if user is looking away from screen and updates pause state
@@ -257,12 +183,12 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         if settings.multiMonitorMode {
             // Use monitor-aware bounds
             let bounds = MonitorManager.shared.bounds
-            isAway = smoothedPitch < bounds.minPitch || smoothedPitch > bounds.maxPitch ||
-                     smoothedYaw < bounds.minYaw || smoothedYaw > bounds.maxYaw
+            isAway = smoother.pitch < bounds.minPitch || smoother.pitch > bounds.maxPitch ||
+                     smoother.yaw < bounds.minYaw || smoother.yaw > bounds.maxYaw
         } else {
             // Single monitor: ±20 degrees
-            isAway = abs(smoothedPitch) > singleMonitorLimit ||
-                     abs(smoothedYaw) > singleMonitorLimit
+            isAway = abs(smoother.pitch) > singleMonitorLimit ||
+                     abs(smoother.yaw) > singleMonitorLimit
         }
 
         if isAway != isLookingAway {
@@ -281,16 +207,12 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             if !self.isReceivingData { self.isReceivingData = true }
         }
 
+        let now = Date()
+
         // Sneeze Guard / Safety Check
-        let userAcceleration = motion.userAcceleration
-        let totalAcceleration = sqrt(pow(userAcceleration.x, 2) + pow(userAcceleration.y, 2) + pow(userAcceleration.z, 2))
-
-        if totalAcceleration > 2.0 { // Threshold for sudden movement
-            lastActionTime = Date() // Reset timer to block input
-            return
-        }
-
-        if Date().timeIntervalSince(lastActionTime) < sneezeGuardDuration {
+        let acceleration = motion.userAcceleration
+        let totalAcceleration = sqrt(pow(acceleration.x, 2) + pow(acceleration.y, 2) + pow(acceleration.z, 2))
+        if sneezeGuard.shouldBlock(totalAcceleration: totalAcceleration, at: now) {
             return
         }
 
@@ -315,18 +237,19 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             refRoll = referenceRoll
         }
 
-        let currentPitch = normalizeAngle(motion.attitude.pitch - refPitch)
-        let currentYaw = normalizeAngle(motion.attitude.yaw - refYaw)
-        let currentRoll = normalizeAngle(motion.attitude.roll - refRoll)
-
-        // Exponential Moving Average
-        let smoothingAlpha = settings.smoothingAlpha
-        smoothedPitch = (currentPitch * smoothingAlpha) + (smoothedPitch * (1.0 - smoothingAlpha))
-        smoothedYaw = (currentYaw * smoothingAlpha) + (smoothedYaw * (1.0 - smoothingAlpha))
-        smoothedRoll = (currentRoll * smoothingAlpha) + (smoothedRoll * (1.0 - smoothingAlpha))
+        smoother.smooth(
+            pitch: AngleSmoother.normalizeAngle(motion.attitude.pitch - refPitch),
+            yaw: AngleSmoother.normalizeAngle(motion.attitude.yaw - refYaw),
+            roll: AngleSmoother.normalizeAngle(motion.attitude.roll - refRoll),
+            alpha: settings.smoothingAlpha
+        )
 
         // Detect headshake for recenter gesture (uses raw yaw to work when uncalibrated)
-        detectHeadshake(rawYaw: motion.attitude.yaw)
+        if headshake.update(rawYaw: motion.attitude.yaw, at: now) {
+            DispatchQueue.main.async {
+                self.startCenteringCountdown()
+            }
+        }
 
         // Check look-away pause BEFORE clamping
         checkLookAway()
@@ -336,19 +259,20 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         let clampedYaw: Double
         if settings.multiMonitorMode {
             let bounds = MonitorManager.shared.bounds
-            clampedPitch = max(bounds.minPitch, min(bounds.maxPitch, smoothedPitch))
-            clampedYaw = max(bounds.minYaw, min(bounds.maxYaw, smoothedYaw))
+            clampedPitch = max(bounds.minPitch, min(bounds.maxPitch, smoother.pitch))
+            clampedYaw = max(bounds.minYaw, min(bounds.maxYaw, smoother.yaw))
         } else {
-            clampedPitch = max(-singleMonitorLimit, min(singleMonitorLimit, smoothedPitch))
-            clampedYaw = max(-singleMonitorLimit, min(singleMonitorLimit, smoothedYaw))
+            clampedPitch = max(-singleMonitorLimit, min(singleMonitorLimit, smoother.pitch))
+            clampedYaw = max(-singleMonitorLimit, min(singleMonitorLimit, smoother.yaw))
         }
 
-        // Update published values for visualizer (throttled to reduce CPU)
-        let now = Date()
+        // Update published pose for visualizer (throttled to reduce CPU)
         if now.timeIntervalSince(lastUIUpdateTime) >= uiUpdateInterval {
-            self.currentPitch = clampedPitch * 180.0 / .pi // Convert to degrees
-            self.currentYaw = clampedYaw * 180.0 / .pi
-            self.currentRoll = smoothedRoll * 180.0 / .pi
+            pose = HeadPose(
+                pitch: clampedPitch * 180.0 / .pi,
+                yaw: clampedYaw * 180.0 / .pi,
+                roll: smoother.roll * 180.0 / .pi
+            )
             lastUIUpdateTime = now
         }
 
@@ -359,63 +283,25 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 
         // 2. Gesture Detection
 
-        // Accumulate fractional scroll for sub-pixel precision
-        // Vertical Scroll (Pitch)
-        if abs(clampedPitch) > settings.scrollThreshold {
-            let tiltAmount = abs(clampedPitch) - settings.scrollThreshold
-            let speed = tiltAmount * 20.0 * settings.scrollSpeed
-            let direction: Double = clampedPitch > 0 ? 1 : -1
-            accumulatedScrollY += speed * direction * (settings.invertScroll ? -1 : 1)
-        } else {
-            accumulatedScrollY = 0  // Reset when back in deadzone
-        }
-
-        // Horizontal Scroll (Yaw)
-        if abs(clampedYaw) > settings.scrollThreshold {
-            let tiltAmount = abs(clampedYaw) - settings.scrollThreshold
-            let speed = tiltAmount * 20.0 * settings.scrollSpeed
-            let direction: Double = clampedYaw > 0 ? -1 : 1
-            accumulatedScrollX += speed * direction * (settings.invertScroll ? -1 : 1)
-        } else {
-            accumulatedScrollX = 0  // Reset when back in deadzone
-        }
-
-        // Only send scroll events when accumulated >= 1 pixel
-        let scrollDeltaY = Int32(accumulatedScrollY)
-        let scrollDeltaX = Int32(accumulatedScrollX)
-
+        let (scrollDeltaX, scrollDeltaY) = scrollAccumulator.update(
+            pitch: clampedPitch,
+            yaw: clampedYaw,
+            threshold: settings.scrollThreshold,
+            speed: settings.scrollSpeed,
+            inverted: settings.invertScroll
+        )
         if scrollDeltaY != 0 || scrollDeltaX != 0 {
             inputSynthesizer.scroll(deltaY: scrollDeltaY, deltaX: scrollDeltaX)
-            accumulatedScrollY -= Double(scrollDeltaY)  // Keep remainder
-            accumulatedScrollX -= Double(scrollDeltaX)
         }
 
         // Tilt Gestures (Roll) - Tilting ear to shoulder
-        // Roll > 0 is usually Tilt Right
-        // Roll < 0 is usually Tilt Left
-
-        // Tilt Right
-        if settings.tiltRightAction != .none {
-            if smoothedRoll > settings.clickThreshold {
-                if canTriggerRight {
-                    perform(action: settings.tiltRightAction)
-                    canTriggerRight = false
-                }
-            } else if smoothedRoll < (settings.clickThreshold * 0.5) {
-                canTriggerRight = true
-            }
-        }
-
-        // Tilt Left
-        if settings.tiltLeftAction != .none {
-            if smoothedRoll < -settings.clickThreshold {
-                if canTriggerLeft {
-                    perform(action: settings.tiltLeftAction)
-                    canTriggerLeft = false
-                }
-            } else if smoothedRoll > -(settings.clickThreshold * 0.5) {
-                canTriggerLeft = true
-            }
+        if let tilt = rollClick.update(
+            roll: smoother.roll,
+            threshold: settings.clickThreshold,
+            leftEnabled: settings.tiltLeftAction != .none,
+            rightEnabled: settings.tiltRightAction != .none
+        ) {
+            perform(action: tilt == .left ? settings.tiltLeftAction : settings.tiltRightAction)
         }
     }
 

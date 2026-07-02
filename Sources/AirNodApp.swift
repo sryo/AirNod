@@ -30,9 +30,9 @@ struct AirNodApp: App {
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             let mm = HeadphoneMotionManager.shared
             MenuBarIconRenderer.shared.update(
-                pitch: mm.currentPitch,
-                yaw: mm.currentYaw,
-                roll: mm.currentRoll,
+                pitch: mm.pose.pitch,
+                yaw: mm.pose.yaw,
+                roll: mm.pose.roll,
                 isActive: mm.isActive && mm.isReceivingData && !mm.isLookingAway,
                 isConnected: mm.isConnected,
                 countdown: mm.countdownValue

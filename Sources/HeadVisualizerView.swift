@@ -72,14 +72,12 @@ struct HeadVisualizerView: View {
                             featureOffsetX: isTracking ? CGFloat(-clampedYaw) * 0.15 : 0,
                             featureOffsetY: isTracking ? CGFloat(-clampedPitch) * 0.15 : 0
                         )
-                            .rotationEffect(.degrees(isTracking ? motionManager.currentRoll : 0))
+                            .rotationEffect(.degrees(isTracking ? motionManager.pose.roll : 0))
                             .offset(
                                 x: isTracking ? CGFloat(-clampedYaw) * 1.5 : 0,
                                 y: isTracking ? CGFloat(-clampedPitch) * 1.5 : 0
                             )
-                            .animation(.linear(duration: 0.05), value: motionManager.currentPitch)
-                            .animation(.linear(duration: 0.05), value: motionManager.currentYaw)
-                            .animation(.linear(duration: 0.05), value: motionManager.currentRoll)
+                            .animation(.linear(duration: 0.05), value: motionManager.pose)
                     }
                 }
                 .frame(width: 140, height: 140)
@@ -103,9 +101,9 @@ struct HeadVisualizerView: View {
 
             // Numeric values
             HStack(spacing: 20) {
-                AngleLabel(label: "Pitch", value: motionManager.currentPitch)
-                AngleLabel(label: "Yaw", value: motionManager.currentYaw)
-                AngleLabel(label: "Roll", value: motionManager.currentRoll)
+                AngleLabel(label: "Pitch", value: motionManager.pose.pitch)
+                AngleLabel(label: "Yaw", value: motionManager.pose.yaw)
+                AngleLabel(label: "Roll", value: motionManager.pose.roll)
             }
             .font(.caption.monospacedDigit())
 
@@ -158,18 +156,18 @@ struct HeadVisualizerView: View {
 
     // Eye pupils shift based on yaw (looking left/right)
     private var eyeOffsetX: CGFloat {
-        CGFloat(min(max(-motionManager.currentYaw, -20), 20)) * 0.4
+        CGFloat(min(max(-motionManager.pose.yaw, -20), 20)) * 0.4
     }
 
     // Eye pupils shift based on pitch (looking up/down)
     private var eyeOffsetY: CGFloat {
-        CGFloat(min(max(-motionManager.currentPitch, -20), 20)) * 0.3
+        CGFloat(min(max(-motionManager.pose.pitch, -20), 20)) * 0.3
     }
 
     // Distance from center (0 to 1) for mouth expression
     private var distanceFromCenter: CGFloat {
-        let pitchNorm = abs(motionManager.currentPitch) / 40.0
-        let yawNorm = abs(motionManager.currentYaw) / 40.0
+        let pitchNorm = abs(motionManager.pose.pitch) / 40.0
+        let yawNorm = abs(motionManager.pose.yaw) / 40.0
         return min(sqrt(pitchNorm * pitchNorm + yawNorm * yawNorm), 1.0)
     }
 
@@ -179,22 +177,22 @@ struct HeadVisualizerView: View {
     }
 
     private var clampedPitch: Double {
-        min(max(motionManager.currentPitch, -40), 40)
+        min(max(motionManager.pose.pitch, -40), 40)
     }
 
     private var clampedYaw: Double {
-        min(max(motionManager.currentYaw, -40), 40)
+        min(max(motionManager.pose.yaw, -40), 40)
     }
 
     // Wink when tilt exceeds click threshold
     private var leftEyeWinking: Bool {
         let thresholdDegrees = settings.clickThreshold * 180.0 / .pi
-        return motionManager.currentRoll < -thresholdDegrees
+        return motionManager.pose.roll < -thresholdDegrees
     }
 
     private var rightEyeWinking: Bool {
         let thresholdDegrees = settings.clickThreshold * 180.0 / .pi
-        return motionManager.currentRoll > thresholdDegrees
+        return motionManager.pose.roll > thresholdDegrees
     }
 }
 
