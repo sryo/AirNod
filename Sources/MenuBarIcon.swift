@@ -2,6 +2,7 @@
 
 import SwiftUI
 import AppKit
+import Combine
 
 struct MenuBarIconView: View {
     let pitch: Double  // -1 to 1 (normalized)
@@ -11,8 +12,10 @@ struct MenuBarIconView: View {
     let isConnected: Bool
     let countdown: Int  // 3, 2, 1, or 0 (no countdown)
 
+    static let maxOffset: CGFloat = 7
+
     private let size: CGFloat = 18
-    private let maxOffset: CGFloat = 7
+    private let maxOffset: CGFloat = Self.maxOffset
     private let dotSize: CGFloat = 5
     private let lineLength: CGFloat = 7
 
@@ -85,25 +88,65 @@ final class MenuBarIconRenderer: ObservableObject {
 
     @Published var currentImage: NSImage
 
-    private var lastUpdateTime: Date = .distantPast
-    private let updateInterval: TimeInterval = 0.1  // 10fps
-    private var lastCountdown: Int = 0
+    // Rendered inputs quantized to what the icon can actually show, so
+    // sub-pixel head movement doesn't trigger a re-rasterization
+    private struct IconState: Equatable {
+        var dotX: Int
+        var dotY: Int
+        var rollDegrees: Int
+        var isActive: Bool
+        var isConnected: Bool
+        var countdown: Int
+    }
+
+    private var lastState: IconState?
+    private var cancellables = Set<AnyCancellable>()
 
     init() {
         currentImage = Self.renderIcon(pitch: 0, yaw: 0, roll: 0, isActive: false, isConnected: false, countdown: 0)
     }
 
-    func update(pitch: Double, yaw: Double, roll: Double, isActive: Bool, isConnected: Bool, countdown: Int) {
-        let now = Date()
-        // Always update immediately when countdown changes
-        let countdownChanged = countdown != lastCountdown
-        guard countdownChanged || now.timeIntervalSince(lastUpdateTime) >= updateInterval else { return }
-        lastUpdateTime = now
-        lastCountdown = countdown
+    /// Drives icon updates from the controller's published state;
+    /// nothing is re-rendered while the state is quiescent
+    func bind(to controller: HeadphoneMotionManager) {
+        controller.objectWillChange
+            .throttle(for: .milliseconds(100), scheduler: DispatchQueue.main, latest: true)
+            .sink { [weak self, weak controller] _ in
+                guard let self = self, let controller = controller else { return }
+                self.refresh(from: controller)
+            }
+            .store(in: &cancellables)
+        refresh(from: controller)
+    }
 
+    private func refresh(from controller: HeadphoneMotionManager) {
+        update(
+            pitch: controller.pose.pitch,
+            yaw: controller.pose.yaw,
+            roll: controller.pose.roll,
+            isActive: controller.isActive && controller.isReceivingData && !controller.isLookingAway,
+            isConnected: controller.isConnected,
+            countdown: controller.countdownValue
+        )
+    }
+
+    func update(pitch: Double, yaw: Double, roll: Double, isActive: Bool, isConnected: Bool, countdown: Int) {
         // Normalize values to -1...1 range (±15 degrees = full movement)
         let normalizedPitch = max(-1, min(1, pitch / 15.0))
         let normalizedYaw = max(-1, min(1, yaw / 15.0))
+
+        // The view ignores position and roll when inactive, so the state does too
+        let maxOffset = Double(MenuBarIconView.maxOffset)
+        let state = IconState(
+            dotX: isActive ? Int((normalizedYaw * maxOffset).rounded()) : 0,
+            dotY: isActive ? Int((normalizedPitch * maxOffset).rounded()) : 0,
+            rollDegrees: isActive ? Int(roll.rounded()) : 0,
+            isActive: isActive,
+            isConnected: isConnected,
+            countdown: countdown
+        )
+        guard state != lastState else { return }
+        lastState = state
 
         currentImage = Self.renderIcon(
             pitch: normalizedPitch,

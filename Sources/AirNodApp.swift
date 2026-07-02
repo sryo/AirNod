@@ -15,25 +15,8 @@ struct AirNodApp: App {
         // Restore state on app launch if it was previously active
         HeadphoneMotionManager.shared.restoreIfNeeded()
 
-        // Set up icon updates
-        setupIconUpdates()
-    }
-
-    private func setupIconUpdates() {
-        // Update icon when motion data changes
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                let mm = HeadphoneMotionManager.shared
-                MenuBarIconRenderer.shared.update(
-                    pitch: mm.pose.pitch,
-                    yaw: mm.pose.yaw,
-                    roll: mm.pose.roll,
-                    isActive: mm.isActive && mm.isReceivingData && !mm.isLookingAway,
-                    isConnected: mm.isConnected,
-                    countdown: mm.countdownValue
-                )
-            }
-        }
+        // Icon follows the controller's published state
+        MenuBarIconRenderer.shared.bind(to: HeadphoneMotionManager.shared)
     }
 
     var body: some Scene {
