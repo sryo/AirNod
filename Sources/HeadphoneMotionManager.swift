@@ -278,6 +278,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
     }
     
     func startUpdates() {
+        guard !isActive else { return }
         guard motionManager.isDeviceMotionAvailable else {
             return
         }
