@@ -17,11 +17,16 @@ struct MonitorCenter {
     var isCalibrated: Bool = false
 }
 
+extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+}
+
 final class MonitorManager: ObservableObject {
     static let shared = MonitorManager()
 
     @Published var monitorCount: Int = 1
-    @Published var currentMonitorIndex: Int = 0
     @Published var bounds: MonitorBounds = MonitorBounds(
         minPitch: -20.0 * .pi / 180.0,
         maxPitch: 20.0 * .pi / 180.0,
@@ -29,8 +34,11 @@ final class MonitorManager: ObservableObject {
         maxYaw: 20.0 * .pi / 180.0
     )
 
-    // Per-monitor centers (indexed by screen position in NSScreen.screens)
-    private var monitorCenters: [Int: MonitorCenter] = [:]
+    // Per-monitor centers keyed by display ID so calibration survives
+    // hot-plugging and NSScreen.screens reordering
+    private var monitorCenters: [CGDirectDisplayID: MonitorCenter] = [:]
+    private var currentDisplayID: CGDirectDisplayID?
+    private var cursorTimer: Timer?
 
     // Assumed distance from user to monitor (mm)
     private let assumedViewingDistance: CGFloat = 600.0
@@ -45,21 +53,30 @@ final class MonitorManager: ObservableObject {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
-
-        // Start cursor tracking
-        startCursorTracking()
     }
 
     @objc private func displaysChanged() {
         updateMonitorBounds()
-        // Clear calibration when monitors change
-        monitorCenters.removeAll()
+        // Drop calibration only for displays that are gone
+        let activeIDs = Set(NSScreen.screens.compactMap(\.displayID))
+        monitorCenters = monitorCenters.filter { activeIDs.contains($0.key) }
+        if let current = currentDisplayID, !activeIDs.contains(current) {
+            currentDisplayID = nil
+            updateCurrentMonitor()
+        }
     }
 
-    private func startCursorTracking() {
-        // Poll cursor position to detect current monitor
-        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.updateCurrentMonitor()
+    /// Starts or stops the cursor poll that detects the current monitor
+    func setCursorTracking(_ enabled: Bool) {
+        if enabled {
+            guard cursorTimer == nil else { return }
+            updateCurrentMonitor()
+            cursorTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                self?.updateCurrentMonitor()
+            }
+        } else {
+            cursorTimer?.invalidate()
+            cursorTimer = nil
         }
     }
 
@@ -68,13 +85,13 @@ final class MonitorManager: ObservableObject {
 
     private func updateCurrentMonitor() {
         let mouseLocation = NSEvent.mouseLocation
-        let screens = NSScreen.screens
 
-        for (index, screen) in screens.enumerated() {
+        for screen in NSScreen.screens {
             if screen.frame.contains(mouseLocation) {
-                if currentMonitorIndex != index {
-                    let wasCalibrated = monitorCenters[index]?.isCalibrated ?? false
-                    currentMonitorIndex = index
+                guard let displayID = screen.displayID else { return }
+                if currentDisplayID != displayID {
+                    let wasCalibrated = monitorCenters[displayID]?.isCalibrated ?? false
+                    currentDisplayID = displayID
 
                     // Trigger auto-recenter for uncalibrated monitor
                     if !wasCalibrated {
@@ -88,12 +105,15 @@ final class MonitorManager: ObservableObject {
 
     /// Get the center for the current monitor
     func getCurrentCenter() -> MonitorCenter {
-        return monitorCenters[currentMonitorIndex] ?? MonitorCenter()
+        guard let displayID = currentDisplayID else { return MonitorCenter() }
+        return monitorCenters[displayID] ?? MonitorCenter()
     }
 
     /// Set the center for the current monitor
     func setCurrentCenter(pitch: Double, yaw: Double, roll: Double) {
-        monitorCenters[currentMonitorIndex] = MonitorCenter(
+        guard let displayID = currentDisplayID ?? NSScreen.main?.displayID else { return }
+        currentDisplayID = displayID
+        monitorCenters[displayID] = MonitorCenter(
             pitch: pitch,
             yaw: yaw,
             roll: roll,
@@ -103,7 +123,8 @@ final class MonitorManager: ObservableObject {
 
     /// Check if current monitor has been calibrated
     func isCurrentMonitorCalibrated() -> Bool {
-        return monitorCenters[currentMonitorIndex]?.isCalibrated ?? false
+        guard let displayID = currentDisplayID else { return false }
+        return monitorCenters[displayID]?.isCalibrated ?? false
     }
 
     func updateMonitorBounds() {

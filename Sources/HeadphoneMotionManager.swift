@@ -40,6 +40,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             if multiMonitorMode != oldValue {
                 UserDefaults.standard.set(multiMonitorMode, forKey: UserDefaultsKeys.multiMonitorMode)
             }
+            MonitorManager.shared.setCursorTracking(multiMonitorMode)
         }
     }
     private let singleMonitorLimit: Double = 20.0 * .pi / 180.0 // ±20 degrees
