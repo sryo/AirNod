@@ -51,7 +51,7 @@ struct GeneralSettingsView: View {
                     Toggle("", isOn: $launchAtLogin)
                         .labelsHidden()
                         .toggleStyle(.switch)
-                        .onChange(of: launchAtLogin) { newValue in
+                        .onChange(of: launchAtLogin) { _, newValue in
                             do {
                                 if newValue {
                                     try SMAppService.mainApp.register()
@@ -79,59 +79,17 @@ struct GeneralSettingsView: View {
 
             // Sensitivity Section
             Section {
-                LabeledContent("Tilt Threshold") {
-                    HStack(spacing: 4) {
-                        Text("Easy")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Slider(value: Binding(
-                            get: { settings.clickThreshold * 180.0 / .pi },
-                            set: { settings.clickThreshold = $0 * .pi / 180.0 }
-                        ), in: 10.0...30.0, step: 1.0)
-                        Text("Hard")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                LabeledSlider(title: "Tilt Threshold", lowLabel: "Easy", highLabel: "Hard",
+                              radians: $settings.clickThreshold, degreesRange: 10.0...30.0, step: 1.0)
 
-                LabeledContent("Scroll Deadzone") {
-                    HStack(spacing: 4) {
-                        Text("Small")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Slider(value: Binding(
-                            get: { settings.scrollThreshold * 180.0 / .pi },
-                            set: { settings.scrollThreshold = $0 * .pi / 180.0 }
-                        ), in: 0.5...15.0, step: 0.5)
-                        Text("Large")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                LabeledSlider(title: "Scroll Deadzone", lowLabel: "Small", highLabel: "Large",
+                              radians: $settings.scrollThreshold, degreesRange: 0.5...15.0, step: 0.5)
 
-                LabeledContent("Scroll Speed") {
-                    HStack(spacing: 4) {
-                        Text("Slow")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Slider(value: $settings.scrollSpeed, in: 0.1...5.0, step: 0.1)
-                        Text("Fast")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                LabeledSlider(title: "Scroll Speed", lowLabel: "Slow", highLabel: "Fast",
+                              value: $settings.scrollSpeed, range: 0.1...5.0, step: 0.1)
 
-                LabeledContent("Responsiveness") {
-                    HStack(spacing: 4) {
-                        Text("Smooth")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                        Slider(value: $settings.smoothingAlpha, in: 0.05...0.5, step: 0.05)
-                        Text("Snappy")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                LabeledSlider(title: "Responsiveness", lowLabel: "Smooth", highLabel: "Snappy",
+                              value: $settings.smoothingAlpha, range: 0.05...0.5, step: 0.05)
 
                 Divider()
 
@@ -163,6 +121,56 @@ struct GeneralSettingsView: View {
 
 }
 
+
+/// Slider row with caption labels at each end; the radians variant
+/// wraps the degree-to-radian conversion for angle settings
+struct LabeledSlider: View {
+    let title: String
+    let lowLabel: String
+    let highLabel: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    init(title: String, lowLabel: String, highLabel: String,
+         value: Binding<Double>, range: ClosedRange<Double>, step: Double) {
+        self.title = title
+        self.lowLabel = lowLabel
+        self.highLabel = highLabel
+        self._value = value
+        self.range = range
+        self.step = step
+    }
+
+    init(title: String, lowLabel: String, highLabel: String,
+         radians: Binding<Double>, degreesRange: ClosedRange<Double>, step: Double) {
+        self.init(
+            title: title,
+            lowLabel: lowLabel,
+            highLabel: highLabel,
+            value: Binding(
+                get: { radians.wrappedValue * 180.0 / .pi },
+                set: { radians.wrappedValue = $0 * .pi / 180.0 }
+            ),
+            range: degreesRange,
+            step: step
+        )
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 4) {
+                Text(lowLabel)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Slider(value: $value, in: range, step: step)
+                Text(highLabel)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+}
 
 struct PermissionsSettingsView: View {
     @ObservedObject private var permissionsManager = PermissionsManager.shared

@@ -31,6 +31,16 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
     /// Clamped head position in degrees, for the visualizer and menu bar icon
     @Published var pose = HeadPose()
 
+    /// Combined tracking state for the menu and visualizer
+    var status: TrackingStatus {
+        TrackingStatus(
+            isConnected: isConnected,
+            isActive: isActive,
+            isReceivingData: isReceivingData,
+            isLookingAway: isLookingAway
+        )
+    }
+
     private var needsRecenter: Bool = false
     private var countdownTimer: Timer?
 

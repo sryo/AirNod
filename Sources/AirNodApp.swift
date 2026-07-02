@@ -37,19 +37,8 @@ struct AirNodApp: App {
             Divider()
 
             // Dynamic status display
-            if !motionManager.isConnected {
-                Label("AirPods Not Connected", systemImage: "airpodspro")
-                    .foregroundColor(.secondary)
-            } else if !motionManager.isActive {
-                Label("Head Tracking Paused", systemImage: "pause.circle")
-            } else if !motionManager.isReceivingData {
-                Label("Waiting for Motion...", systemImage: "hourglass")
-            } else if motionManager.isLookingAway {
-                Label("Looking Away (Paused)", systemImage: "eye.slash")
-                    .foregroundColor(.secondary)
-            } else {
-                Label("Tracking Active", systemImage: "checkmark.circle.fill")
-            }
+            Label(motionManager.status.menuLabel, systemImage: motionManager.status.systemImage)
+                .foregroundColor(motionManager.status.menuColor)
 
             if !permissionsManager.isAccessibilityTrusted {
                 Label("Accessibility Required", systemImage: "exclamationmark.triangle")
