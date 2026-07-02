@@ -3,6 +3,7 @@
 import CoreMotion
 import Combine
 
+@MainActor
 final class HeadphoneMotionManager: NSObject, ObservableObject {
     static let shared = HeadphoneMotionManager()
 
@@ -83,19 +84,23 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         }
         // Briefly start updates to detect if headphones are connected
         motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let self = self else { return }
-            if motion != nil {
-                self.isConnected = true
-            }
-            // Stop immediately - we just needed to check connection
-            if !self.isActive {
-                self.motionManager.stopDeviceMotionUpdates()
+            MainActor.assumeIsolated {
+                guard let self = self else { return }
+                if motion != nil {
+                    self.isConnected = true
+                }
+                // Stop immediately - we just needed to check connection
+                if !self.isActive {
+                    self.motionManager.stopDeviceMotionUpdates()
+                }
             }
         }
         // Give it a moment, then stop if nothing received
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self = self, !self.isActive else { return }
-            self.motionManager.stopDeviceMotionUpdates()
+            MainActor.assumeIsolated {
+                guard let self = self, !self.isActive else { return }
+                self.motionManager.stopDeviceMotionUpdates()
+            }
         }
     }
 
@@ -113,8 +118,10 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         startCenteringCountdown()
 
         motionManager.startDeviceMotionUpdates(to: .main) { [weak self] motion, error in
-            guard let self = self, let motion = motion, error == nil else { return }
-            self.processMotion(motion)
+            MainActor.assumeIsolated {
+                guard let self = self, let motion = motion, error == nil else { return }
+                self.processMotion(motion)
+            }
         }
         isActive = true
     }
@@ -124,17 +131,19 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         countdownValue = 3
 
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-            guard let self = self else {
-                timer.invalidate()
-                return
-            }
+            MainActor.assumeIsolated {
+                guard let self = self else {
+                    timer.invalidate()
+                    return
+                }
 
-            self.countdownValue -= 1
+                self.countdownValue -= 1
 
-            if self.countdownValue <= 0 {
-                timer.invalidate()
-                self.countdownTimer = nil
-                self.needsRecenter = true
+                if self.countdownValue <= 0 {
+                    timer.invalidate()
+                    self.countdownTimer = nil
+                    self.needsRecenter = true
+                }
             }
         }
     }
@@ -203,9 +212,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             needsRecenter = false
         }
 
-        DispatchQueue.main.async {
-            if !self.isReceivingData { self.isReceivingData = true }
-        }
+        if !isReceivingData { isReceivingData = true }
 
         let now = Date()
 
@@ -246,9 +253,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 
         // Detect headshake for recenter gesture (uses raw yaw to work when uncalibrated)
         if headshake.update(rawYaw: motion.attitude.yaw, at: now) {
-            DispatchQueue.main.async {
-                self.startCenteringCountdown()
-            }
+            startCenteringCountdown()
         }
 
         // Check look-away pause BEFORE clamping
@@ -318,15 +323,16 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 }
 
 extension HeadphoneMotionManager: CMHeadphoneMotionManagerDelegate {
-    func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async {
+    // Delegate callbacks have no thread guarantee, so hop to the main actor
+    nonisolated func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+        Task { @MainActor in
             self.isConnected = true
             self.needsRecenter = true
         }
     }
 
-    func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async {
+    nonisolated func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+        Task { @MainActor in
             self.isConnected = false
         }
     }

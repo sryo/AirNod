@@ -11,6 +11,7 @@ enum HeadGestureAction: String, CaseIterable, Identifiable, Codable {
     var id: String { self.rawValue }
 }
 
+@MainActor
 final class MotionSettings: ObservableObject {
     static let shared = MotionSettings()
 

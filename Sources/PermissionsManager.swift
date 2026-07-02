@@ -3,6 +3,7 @@
 import ApplicationServices
 import AppKit
 
+@MainActor
 final class PermissionsManager: ObservableObject {
     static let shared = PermissionsManager()
 
@@ -49,7 +50,9 @@ final class PermissionsManager: ObservableObject {
     private func startPolling() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.checkStatus()
+            MainActor.assumeIsolated {
+                self?.checkStatus()
+            }
         }
     }
 

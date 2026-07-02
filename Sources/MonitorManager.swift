@@ -23,6 +23,7 @@ extension NSScreen {
     }
 }
 
+@MainActor
 final class MonitorManager: ObservableObject {
     static let shared = MonitorManager()
 
@@ -72,7 +73,9 @@ final class MonitorManager: ObservableObject {
             guard cursorTimer == nil else { return }
             updateCurrentMonitor()
             cursorTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                self?.updateCurrentMonitor()
+                MainActor.assumeIsolated {
+                    self?.updateCurrentMonitor()
+                }
             }
         } else {
             cursorTimer?.invalidate()
