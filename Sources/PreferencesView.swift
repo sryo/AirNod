@@ -30,10 +30,7 @@ struct PreferencesView: View {
         .padding()
         .onAppear {
             // Show permissions tab if any permission is missing OR first launch
-            let permissionsManager = PermissionsManager.shared
-            let isFirstLaunch = !UserDefaults.standard.bool(forKey: UserDefaultsKeys.hasLaunched)
-            
-            if isFirstLaunch || !permissionsManager.isAccessibilityTrusted {
+            if MotionSettings.shared.isFirstLaunch || !PermissionsManager.shared.isAccessibilityTrusted {
                 selectedTab = 1 // Permissions tab
             }
         }
@@ -44,6 +41,7 @@ struct GeneralSettingsView: View {
     @State private var launchAtLogin: Bool = SMAppService.mainApp.status == .enabled
     @State private var showResetConfirmation = false
     @ObservedObject private var motionManager = HeadphoneMotionManager.shared
+    @ObservedObject private var settings = MotionSettings.shared
 
     var body: some View {
         Form {
@@ -87,8 +85,8 @@ struct GeneralSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Slider(value: Binding(
-                            get: { motionManager.clickThreshold * 180.0 / .pi },
-                            set: { motionManager.clickThreshold = $0 * .pi / 180.0 }
+                            get: { settings.clickThreshold * 180.0 / .pi },
+                            set: { settings.clickThreshold = $0 * .pi / 180.0 }
                         ), in: 10.0...30.0, step: 1.0)
                         Text("Hard")
                             .font(.caption)
@@ -102,8 +100,8 @@ struct GeneralSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                         Slider(value: Binding(
-                            get: { motionManager.scrollThreshold * 180.0 / .pi },
-                            set: { motionManager.scrollThreshold = $0 * .pi / 180.0 }
+                            get: { settings.scrollThreshold * 180.0 / .pi },
+                            set: { settings.scrollThreshold = $0 * .pi / 180.0 }
                         ), in: 0.5...15.0, step: 0.5)
                         Text("Large")
                             .font(.caption)
@@ -116,7 +114,7 @@ struct GeneralSettingsView: View {
                         Text("Slow")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        Slider(value: $motionManager.scrollSpeed, in: 0.1...5.0, step: 0.1)
+                        Slider(value: $settings.scrollSpeed, in: 0.1...5.0, step: 0.1)
                         Text("Fast")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -128,7 +126,7 @@ struct GeneralSettingsView: View {
                         Text("Smooth")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        Slider(value: $motionManager.smoothingAlpha, in: 0.05...0.5, step: 0.05)
+                        Slider(value: $settings.smoothingAlpha, in: 0.05...0.5, step: 0.05)
                         Text("Snappy")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -137,9 +135,9 @@ struct GeneralSettingsView: View {
 
                 Divider()
 
-                Toggle("Invert Scroll Direction", isOn: $motionManager.invertScroll)
-                Toggle("Pause when looking away", isOn: $motionManager.lookAwayPauseEnabled)
-                Toggle("Multi-monitor mode", isOn: $motionManager.multiMonitorMode)
+                Toggle("Invert Scroll Direction", isOn: $settings.invertScroll)
+                Toggle("Pause when looking away", isOn: $settings.lookAwayPauseEnabled)
+                Toggle("Multi-monitor mode", isOn: $settings.multiMonitorMode)
             } header: {
                 Text("Sensitivity")
             }
@@ -156,24 +154,13 @@ struct GeneralSettingsView: View {
         .alert("Reset Settings?", isPresented: $showResetConfirmation) {
             Button("Cancel", role: .cancel) { }
             Button("Reset", role: .destructive) {
-                resetToDefaults()
+                settings.resetToDefaults()
             }
         } message: {
             Text("This will reset all gesture and scrolling settings to their default values.")
         }
     }
 
-    private func resetToDefaults() {
-        motionManager.scrollSpeed = 1.0
-        motionManager.scrollThreshold = 3.0 * .pi / 180.0
-        motionManager.clickThreshold = 15.0 * .pi / 180.0
-        motionManager.tiltLeftAction = .click
-        motionManager.tiltRightAction = .rightClick
-        motionManager.invertScroll = false
-        motionManager.smoothingAlpha = 0.15
-        motionManager.lookAwayPauseEnabled = true
-        motionManager.multiMonitorMode = false
-    }
 }
 
 

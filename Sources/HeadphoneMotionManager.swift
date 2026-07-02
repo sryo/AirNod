@@ -3,46 +3,13 @@
 import CoreMotion
 import Combine
 
-enum HeadGestureAction: String, CaseIterable, Identifiable, Codable {
-    case none = "None"
-    case click = "Click"
-    case rightClick = "Right Click"
-
-    var id: String { self.rawValue }
-}
-
 final class HeadphoneMotionManager: NSObject, ObservableObject {
     static let shared = HeadphoneMotionManager()
 
+    let settings = MotionSettings.shared
     private let motionManager = CMHeadphoneMotionManager()
     private let inputSynthesizer = InputSynthesizer()
 
-    // Configuration with validation ranges
-    private static let scrollSpeedRange: ClosedRange<Double> = 0.1...5.0
-    private static let scrollThresholdRange: ClosedRange<Double> = 0.5 * .pi / 180.0...15.0 * .pi / 180.0
-    private static let clickThresholdRange: ClosedRange<Double> = 10.0 * .pi / 180.0...30.0 * .pi / 180.0
-    private static let smoothingRange: ClosedRange<Double> = 0.05...0.5
-
-    // Configuration
-    @Published var scrollSpeed: Double = 1.0
-    @Published var tiltLeftAction: HeadGestureAction = .click
-    @Published var tiltRightAction: HeadGestureAction = .rightClick
-    @Published var invertScroll: Bool = false
-    @Published var scrollThreshold: Double = 3.0 * .pi / 180.0 // 3 degrees deadzone
-    @Published var clickThreshold: Double = 15.0 * .pi / 180.0 // 15 degrees for click gesture
-    @Published var smoothingAlpha: Double = 0.15
-
-    // Look-away pause
-    @Published var lookAwayPauseEnabled: Bool = true
-    @Published var isLookingAway: Bool = false
-    @Published var multiMonitorMode: Bool = false {
-        didSet {
-            if multiMonitorMode != oldValue {
-                UserDefaults.standard.set(multiMonitorMode, forKey: UserDefaultsKeys.multiMonitorMode)
-            }
-            MonitorManager.shared.setCursorTracking(multiMonitorMode)
-        }
-    }
     private let singleMonitorLimit: Double = 20.0 * .pi / 180.0 // ±20 degrees
 
     // State
@@ -56,12 +23,12 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         }
     }
     @Published var isReceivingData: Bool = false
+    @Published var isLookingAway: Bool = false
     @Published var countdownValue: Int = 0  // 3, 2, 1, 0 (0 = no countdown)
     private var needsRecenter: Bool = false
     private var countdownTimer: Timer?
     private var canTriggerLeft: Bool = true
     private var canTriggerRight: Bool = true
-    private var isRestoringState: Bool = false
 
     // For visualizer
     @Published var currentPitch: Double = 0.0
@@ -75,10 +42,6 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
     private var smoothedPitch: Double = 0.0
     private var smoothedYaw: Double = 0.0
     private var smoothedRoll: Double = 0.0
-
-    // Event rate limiting
-    private var lastScrollTime: Date = Date()
-    private let scrollEventInterval: TimeInterval = 0.016 // ~60fps max
 
     // Fractional scroll accumulation for sub-pixel precision
     private var accumulatedScrollY: Double = 0.0
@@ -102,20 +65,24 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 
     // Track if state should be restored on first activation
     private(set) var shouldRestoreActiveState: Bool = false
-    
+
     override init() {
         super.init()
         motionManager.delegate = self
-        loadSettings()
-        setupPropertyObservers()
+        shouldRestoreActiveState = UserDefaults.standard.bool(forKey: UserDefaultsKeys.headTrackingEnabled)
         checkInitialConnectionState()
         setupMultiMonitorCallbacks()
+
+        // Cursor polling is only needed while multi-monitor mode is on
+        settings.$multiMonitorMode
+            .sink { MonitorManager.shared.setCursorTracking($0) }
+            .store(in: &cancellables)
     }
 
     private func setupMultiMonitorCallbacks() {
         // Auto-recenter when entering uncalibrated monitor
         MonitorManager.shared.onUncalibratedMonitorEntered = { [weak self] in
-            guard let self = self, self.multiMonitorMode, self.isActive else { return }
+            guard let self = self, self.settings.multiMonitorMode, self.isActive else { return }
             self.startCenteringCountdown()
         }
     }
@@ -189,95 +156,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             self.motionManager.stopDeviceMotionUpdates()
         }
     }
-    
-    private func loadSettings() {
-        let defaults = UserDefaults.standard
 
-        // Load and validate settings with bounds checking
-        let rawSpeed = defaults.object(forKey: UserDefaultsKeys.scrollSpeed) as? Double ?? 1.0
-        scrollSpeed = min(max(rawSpeed, Self.scrollSpeedRange.lowerBound), Self.scrollSpeedRange.upperBound)
-
-        let rawScrollThreshold = defaults.object(forKey: UserDefaultsKeys.scrollThreshold) as? Double ?? (3.0 * .pi / 180.0)
-        scrollThreshold = min(max(rawScrollThreshold, Self.scrollThresholdRange.lowerBound), Self.scrollThresholdRange.upperBound)
-
-        let rawClickThreshold = defaults.object(forKey: UserDefaultsKeys.clickThreshold) as? Double ?? (15.0 * .pi / 180.0)
-        clickThreshold = min(max(rawClickThreshold, Self.clickThresholdRange.lowerBound), Self.clickThresholdRange.upperBound)
-
-        let rawSmoothing = defaults.object(forKey: UserDefaultsKeys.smoothingAlpha) as? Double ?? 0.15
-        smoothingAlpha = min(max(rawSmoothing, Self.smoothingRange.lowerBound), Self.smoothingRange.upperBound)
-
-        invertScroll = defaults.bool(forKey: UserDefaultsKeys.invertScroll)
-
-        // Look-away pause defaults to true if not set
-        if defaults.object(forKey: UserDefaultsKeys.lookAwayPauseEnabled) != nil {
-            lookAwayPauseEnabled = defaults.bool(forKey: UserDefaultsKeys.lookAwayPauseEnabled)
-        }
-
-        multiMonitorMode = defaults.bool(forKey: UserDefaultsKeys.multiMonitorMode)
-
-        if let leftRaw = defaults.string(forKey: UserDefaultsKeys.tiltLeftAction),
-           let left = HeadGestureAction(rawValue: leftRaw) {
-            tiltLeftAction = left
-        }
-        if let rightRaw = defaults.string(forKey: UserDefaultsKeys.tiltRightAction),
-           let right = HeadGestureAction(rawValue: rightRaw) {
-            tiltRightAction = right
-        }
-
-        // Check if first launch
-        if !defaults.bool(forKey: UserDefaultsKeys.hasLaunched) {
-            defaults.set(true, forKey: UserDefaultsKeys.hasLaunched)
-        }
-
-        // Record if we should restore active state - let the app handle the actual restoration
-        shouldRestoreActiveState = defaults.bool(forKey: UserDefaultsKeys.headTrackingEnabled)
-    }
-    
-    private func setupPropertyObservers() {
-        // Save settings when they change
-        $scrollSpeed
-            .dropFirst() // Skip initial value
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.scrollSpeed) }
-            .store(in: &cancellables)
-
-        $scrollThreshold
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.scrollThreshold) }
-            .store(in: &cancellables)
-
-        $clickThreshold
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.clickThreshold) }
-            .store(in: &cancellables)
-
-        $invertScroll
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.invertScroll) }
-            .store(in: &cancellables)
-
-        $tiltLeftAction
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0.rawValue, forKey: UserDefaultsKeys.tiltLeftAction) }
-            .store(in: &cancellables)
-
-        $tiltRightAction
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0.rawValue, forKey: UserDefaultsKeys.tiltRightAction) }
-            .store(in: &cancellables)
-
-        $smoothingAlpha
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.smoothingAlpha) }
-            .store(in: &cancellables)
-
-        $lookAwayPauseEnabled
-            .dropFirst()
-            .sink { UserDefaults.standard.set($0, forKey: UserDefaultsKeys.lookAwayPauseEnabled) }
-            .store(in: &cancellables)
-
-        // Note: isActive is saved in its didSet to avoid feedback loops
-    }
-    
     func startUpdates() {
         guard !isActive else { return }
         guard motionManager.isDeviceMotionAvailable else {
@@ -321,7 +200,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             }
         }
     }
-    
+
     func stopUpdates() {
         countdownTimer?.invalidate()
         countdownTimer = nil
@@ -330,11 +209,11 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         isActive = false
         isReceivingData = false
     }
-    
+
     func recenter(using motion: CMDeviceMotion? = nil) {
         guard let motion = motion ?? motionManager.deviceMotion else { return }
 
-        if multiMonitorMode {
+        if settings.multiMonitorMode {
             // Store center for current monitor
             MonitorManager.shared.setCurrentCenter(
                 pitch: motion.attitude.pitch,
@@ -358,7 +237,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         currentYaw = 0.0
         currentRoll = 0.0
     }
-    
+
     /// Normalizes an angle difference to the range [-π, π] to handle wrap-around
     private func normalizeAngle(_ angle: Double) -> Double {
         var normalized = angle
@@ -369,13 +248,13 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 
     /// Checks if user is looking away from screen and updates pause state
     private func checkLookAway() {
-        guard lookAwayPauseEnabled else {
+        guard settings.lookAwayPauseEnabled else {
             if isLookingAway { isLookingAway = false }
             return
         }
 
         let isAway: Bool
-        if multiMonitorMode {
+        if settings.multiMonitorMode {
             // Use monitor-aware bounds
             let bounds = MonitorManager.shared.bounds
             isAway = smoothedPitch < bounds.minPitch || smoothedPitch > bounds.maxPitch ||
@@ -425,7 +304,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         let refYaw: Double
         let refRoll: Double
 
-        if multiMonitorMode {
+        if settings.multiMonitorMode {
             let center = MonitorManager.shared.getCurrentCenter()
             refPitch = center.pitch
             refYaw = center.yaw
@@ -439,8 +318,9 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         let currentPitch = normalizeAngle(motion.attitude.pitch - refPitch)
         let currentYaw = normalizeAngle(motion.attitude.yaw - refYaw)
         let currentRoll = normalizeAngle(motion.attitude.roll - refRoll)
-        
+
         // Exponential Moving Average
+        let smoothingAlpha = settings.smoothingAlpha
         smoothedPitch = (currentPitch * smoothingAlpha) + (smoothedPitch * (1.0 - smoothingAlpha))
         smoothedYaw = (currentYaw * smoothingAlpha) + (smoothedYaw * (1.0 - smoothingAlpha))
         smoothedRoll = (currentRoll * smoothingAlpha) + (smoothedRoll * (1.0 - smoothingAlpha))
@@ -454,7 +334,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         // Clamp pitch and yaw for visualizer display (not for look-away detection)
         let clampedPitch: Double
         let clampedYaw: Double
-        if multiMonitorMode {
+        if settings.multiMonitorMode {
             let bounds = MonitorManager.shared.bounds
             clampedPitch = max(bounds.minPitch, min(bounds.maxPitch, smoothedPitch))
             clampedYaw = max(bounds.minYaw, min(bounds.maxYaw, smoothedYaw))
@@ -481,21 +361,21 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
 
         // Accumulate fractional scroll for sub-pixel precision
         // Vertical Scroll (Pitch)
-        if abs(clampedPitch) > scrollThreshold {
-            let tiltAmount = abs(clampedPitch) - scrollThreshold
-            let speed = tiltAmount * 20.0 * scrollSpeed
+        if abs(clampedPitch) > settings.scrollThreshold {
+            let tiltAmount = abs(clampedPitch) - settings.scrollThreshold
+            let speed = tiltAmount * 20.0 * settings.scrollSpeed
             let direction: Double = clampedPitch > 0 ? 1 : -1
-            accumulatedScrollY += speed * direction * (invertScroll ? -1 : 1)
+            accumulatedScrollY += speed * direction * (settings.invertScroll ? -1 : 1)
         } else {
             accumulatedScrollY = 0  // Reset when back in deadzone
         }
 
         // Horizontal Scroll (Yaw)
-        if abs(clampedYaw) > scrollThreshold {
-            let tiltAmount = abs(clampedYaw) - scrollThreshold
-            let speed = tiltAmount * 20.0 * scrollSpeed
+        if abs(clampedYaw) > settings.scrollThreshold {
+            let tiltAmount = abs(clampedYaw) - settings.scrollThreshold
+            let speed = tiltAmount * 20.0 * settings.scrollSpeed
             let direction: Double = clampedYaw > 0 ? -1 : 1
-            accumulatedScrollX += speed * direction * (invertScroll ? -1 : 1)
+            accumulatedScrollX += speed * direction * (settings.invertScroll ? -1 : 1)
         } else {
             accumulatedScrollX = 0  // Reset when back in deadzone
         }
@@ -509,36 +389,36 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             accumulatedScrollY -= Double(scrollDeltaY)  // Keep remainder
             accumulatedScrollX -= Double(scrollDeltaX)
         }
-        
+
         // Tilt Gestures (Roll) - Tilting ear to shoulder
         // Roll > 0 is usually Tilt Right
         // Roll < 0 is usually Tilt Left
-        
+
         // Tilt Right
-        if tiltRightAction != .none {
-            if smoothedRoll > clickThreshold {
+        if settings.tiltRightAction != .none {
+            if smoothedRoll > settings.clickThreshold {
                 if canTriggerRight {
-                    perform(action: tiltRightAction)
+                    perform(action: settings.tiltRightAction)
                     canTriggerRight = false
                 }
-            } else if smoothedRoll < (clickThreshold * 0.5) {
+            } else if smoothedRoll < (settings.clickThreshold * 0.5) {
                 canTriggerRight = true
             }
         }
 
         // Tilt Left
-        if tiltLeftAction != .none {
-            if smoothedRoll < -clickThreshold {
+        if settings.tiltLeftAction != .none {
+            if smoothedRoll < -settings.clickThreshold {
                 if canTriggerLeft {
-                    perform(action: tiltLeftAction)
+                    perform(action: settings.tiltLeftAction)
                     canTriggerLeft = false
                 }
-            } else if smoothedRoll > -(clickThreshold * 0.5) {
+            } else if smoothedRoll > -(settings.clickThreshold * 0.5) {
                 canTriggerLeft = true
             }
         }
     }
-    
+
     private func perform(action: HeadGestureAction) {
         switch action {
         case .click:
@@ -558,7 +438,7 @@ extension HeadphoneMotionManager: CMHeadphoneMotionManagerDelegate {
             self.needsRecenter = true
         }
     }
-    
+
     func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
         DispatchQueue.main.async {
             self.isConnected = false

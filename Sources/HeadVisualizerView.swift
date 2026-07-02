@@ -5,6 +5,7 @@ import SwiftUI
 struct HeadVisualizerView: View {
     @Environment(\.colorScheme) var colorScheme
     @ObservedObject var motionManager: HeadphoneMotionManager
+    @ObservedObject private var settings = MotionSettings.shared
 
     private var visualizerBackground: Color {
         colorScheme == .dark
@@ -27,7 +28,7 @@ struct HeadVisualizerView: View {
                     Text("Tilt Left")
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                    Picker("", selection: $motionManager.tiltLeftAction) {
+                    Picker("", selection: $settings.tiltLeftAction) {
                         ForEach(HeadGestureAction.allCases) { action in
                             Text(action.rawValue).tag(action)
                         }
@@ -89,7 +90,7 @@ struct HeadVisualizerView: View {
                     Text("Tilt Right")
                         .font(.caption2)
                         .foregroundColor(.secondary)
-                    Picker("", selection: $motionManager.tiltRightAction) {
+                    Picker("", selection: $settings.tiltRightAction) {
                         ForEach(HeadGestureAction.allCases) { action in
                             Text(action.rawValue).tag(action)
                         }
@@ -187,12 +188,12 @@ struct HeadVisualizerView: View {
 
     // Wink when tilt exceeds click threshold
     private var leftEyeWinking: Bool {
-        let thresholdDegrees = motionManager.clickThreshold * 180.0 / .pi
+        let thresholdDegrees = settings.clickThreshold * 180.0 / .pi
         return motionManager.currentRoll < -thresholdDegrees
     }
 
     private var rightEyeWinking: Bool {
-        let thresholdDegrees = motionManager.clickThreshold * 180.0 / .pi
+        let thresholdDegrees = settings.clickThreshold * 180.0 / .pi
         return motionManager.currentRoll > thresholdDegrees
     }
 }
