@@ -116,7 +116,7 @@ struct GeneralSettingsView: View {
                         Text("Slow")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        Slider(value: $motionManager.scrollSensitivity, in: 0.1...4.0, step: 0.1)
+                        Slider(value: $motionManager.scrollSpeed, in: 0.1...5.0, step: 0.1)
                         Text("Fast")
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -139,6 +139,7 @@ struct GeneralSettingsView: View {
 
                 Toggle("Invert Scroll Direction", isOn: $motionManager.invertScroll)
                 Toggle("Pause when looking away", isOn: $motionManager.lookAwayPauseEnabled)
+                Toggle("Multi-monitor mode", isOn: $motionManager.multiMonitorMode)
             } header: {
                 Text("Sensitivity")
             }
@@ -163,7 +164,7 @@ struct GeneralSettingsView: View {
     }
 
     private func resetToDefaults() {
-        motionManager.scrollSensitivity = 1.0
+        motionManager.scrollSpeed = 1.0
         motionManager.scrollThreshold = 3.0 * .pi / 180.0
         motionManager.clickThreshold = 15.0 * .pi / 180.0
         motionManager.tiltLeftAction = .click
@@ -171,6 +172,7 @@ struct GeneralSettingsView: View {
         motionManager.invertScroll = false
         motionManager.smoothingAlpha = 0.15
         motionManager.lookAwayPauseEnabled = true
+        motionManager.multiMonitorMode = false
     }
 }
 
