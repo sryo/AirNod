@@ -8,18 +8,12 @@ struct AirNodApp: App {
     @ObservedObject private var motionManager = HeadphoneMotionManager.shared
     @ObservedObject private var permissionsManager = PermissionsManager.shared
     @ObservedObject private var iconRenderer = MenuBarIconRenderer.shared
-    private static let sharedAudioLooper = AudioLooper()
 
     @Environment(\.openWindow) var openWindow
 
     init() {
         // Restore state on app launch if it was previously active
-        if HeadphoneMotionManager.shared.shouldRestoreActiveState {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                HeadphoneMotionManager.shared.startUpdates()
-                Self.sharedAudioLooper.start()
-            }
-        }
+        HeadphoneMotionManager.shared.restoreIfNeeded()
 
         // Set up icon updates
         setupIconUpdates()
@@ -53,15 +47,7 @@ struct AirNodApp: App {
 
             Toggle("Enable Head Tracking", isOn: Binding(
                 get: { motionManager.isActive },
-                set: { newValue in
-                    if newValue {
-                        motionManager.startUpdates()
-                        Self.sharedAudioLooper.start()
-                    } else {
-                        motionManager.stopUpdates()
-                        Self.sharedAudioLooper.stop()
-                    }
-                }
+                set: { $0 ? motionManager.startUpdates() : motionManager.stopUpdates() }
             ))
             .keyboardShortcut("a", modifiers: [.command, .option])
 

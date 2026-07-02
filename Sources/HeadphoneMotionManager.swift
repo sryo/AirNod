@@ -10,6 +10,7 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
     let settings = MotionSettings.shared
     private let motionManager = CMHeadphoneMotionManager()
     private let inputSynthesizer = InputSynthesizer()
+    private let audioLooper = AudioLooper()
 
     private let singleMonitorLimit: Double = 20.0 * .pi / 180.0 // ±20 degrees
 
@@ -61,10 +62,27 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         checkInitialConnectionState()
         setupMultiMonitorCallbacks()
 
-        // Cursor polling is only needed while multi-monitor mode is on
+        // Cursor polling is only needed while tracking in multi-monitor mode
         settings.$multiMonitorMode
-            .sink { MonitorManager.shared.setCursorTracking($0) }
+            .sink { [weak self] enabled in
+                guard let self = self else { return }
+                MonitorManager.shared.setCursorTracking(self.isActive && enabled)
+            }
             .store(in: &cancellables)
+    }
+
+    /// Restores tracking on launch if it was active when the app last quit
+    func restoreIfNeeded() {
+        guard shouldRestoreActiveState else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            MainActor.assumeIsolated {
+                self.startUpdates()
+            }
+        }
+    }
+
+    private func updateCursorTracking() {
+        MonitorManager.shared.setCursorTracking(isActive && settings.multiMonitorMode)
     }
 
     private func setupMultiMonitorCallbacks() {
@@ -124,6 +142,8 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
             }
         }
         isActive = true
+        audioLooper.start()
+        updateCursorTracking()
     }
 
     private func startCenteringCountdown() {
@@ -155,6 +175,8 @@ final class HeadphoneMotionManager: NSObject, ObservableObject {
         motionManager.stopDeviceMotionUpdates()
         isActive = false
         isReceivingData = false
+        audioLooper.stop()
+        updateCursorTracking()
     }
 
     func recenter(using motion: CMDeviceMotion? = nil) {
