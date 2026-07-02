@@ -43,36 +43,43 @@ struct HeadVisualizerView: View {
                         .fill(visualizerBackground)
                         .frame(width: 140, height: 140)
 
-                    // Center crosshair (neutral position indicator)
-                    Group {
-                        Rectangle()
-                            .fill(crosshairColor)
-                            .frame(width: 1, height: 20)
-                        Rectangle()
-                            .fill(crosshairColor)
-                            .frame(width: 20, height: 1)
-                    }
+                    if motionManager.countdownValue > 0 {
+                        // Countdown display
+                        Text("\(motionManager.countdownValue)")
+                            .font(.system(size: 72, weight: .bold, design: .rounded))
+                            .foregroundColor(.accentColor)
+                    } else {
+                        // Center crosshair (neutral position indicator)
+                        Group {
+                            Rectangle()
+                                .fill(crosshairColor)
+                                .frame(width: 1, height: 20)
+                            Rectangle()
+                                .fill(crosshairColor)
+                                .frame(width: 20, height: 1)
+                        }
 
-                    // The face - moves with pitch/yaw, rotates with roll
-                    FaceView(
-                        faceColor: faceColor,
-                        eyeOffsetX: isTracking ? eyeOffsetX : 0,
-                        eyeOffsetY: isTracking ? eyeOffsetY : 0,
-                        distanceFromCenter: isTracking ? distanceFromCenter : 0,
-                        eyesClosed: !isTracking,
-                        leftEyeWink: isTracking && leftEyeWinking,
-                        rightEyeWink: isTracking && rightEyeWinking,
-                        featureOffsetX: isTracking ? CGFloat(-clampedYaw) * 0.15 : 0,
-                        featureOffsetY: isTracking ? CGFloat(-clampedPitch) * 0.15 : 0
-                    )
-                        .rotationEffect(.degrees(isTracking ? motionManager.currentRoll : 0))
-                        .offset(
-                            x: isTracking ? CGFloat(-clampedYaw) * 1.5 : 0,
-                            y: isTracking ? CGFloat(-clampedPitch) * 1.5 : 0
+                        // The face - moves with pitch/yaw, rotates with roll
+                        FaceView(
+                            faceColor: faceColor,
+                            eyeOffsetX: isTracking ? eyeOffsetX : 0,
+                            eyeOffsetY: isTracking ? eyeOffsetY : 0,
+                            distanceFromCenter: isTracking ? distanceFromCenter : 0,
+                            eyesClosed: !isTracking || motionManager.isLookingAway,
+                            leftEyeWink: isTracking && leftEyeWinking,
+                            rightEyeWink: isTracking && rightEyeWinking,
+                            featureOffsetX: isTracking ? CGFloat(-clampedYaw) * 0.15 : 0,
+                            featureOffsetY: isTracking ? CGFloat(-clampedPitch) * 0.15 : 0
                         )
-                        .animation(.linear(duration: 0.05), value: motionManager.currentPitch)
-                        .animation(.linear(duration: 0.05), value: motionManager.currentYaw)
-                        .animation(.linear(duration: 0.05), value: motionManager.currentRoll)
+                            .rotationEffect(.degrees(isTracking ? motionManager.currentRoll : 0))
+                            .offset(
+                                x: isTracking ? CGFloat(-clampedYaw) * 1.5 : 0,
+                                y: isTracking ? CGFloat(-clampedPitch) * 1.5 : 0
+                            )
+                            .animation(.linear(duration: 0.05), value: motionManager.currentPitch)
+                            .animation(.linear(duration: 0.05), value: motionManager.currentYaw)
+                            .animation(.linear(duration: 0.05), value: motionManager.currentRoll)
+                    }
                 }
                 .frame(width: 140, height: 140)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
