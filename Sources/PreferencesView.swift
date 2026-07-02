@@ -229,6 +229,9 @@ struct PermissionsSettingsView: View {
             }
         }
         .padding()
+        .onAppear {
+            permissionsManager.checkStatus()
+        }
     }
 }
 
