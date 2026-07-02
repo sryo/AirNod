@@ -17,3 +17,21 @@ targets:
       DEVELOPMENT_TEAM: CL6XWJCS9R
       LSUIElement: YES
       ENABLE_HARDENED_RUNTIME: NO
+  AirNodTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Tests
+    dependencies:
+      - target: AirNod
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+schemes:
+  AirNod:
+    build:
+      targets:
+        AirNod: all
+    test:
+      targets:
+        - AirNodTests

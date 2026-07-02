@@ -8,36 +8,15 @@ struct AirNodApp: App {
     @ObservedObject private var motionManager = HeadphoneMotionManager.shared
     @ObservedObject private var permissionsManager = PermissionsManager.shared
     @ObservedObject private var iconRenderer = MenuBarIconRenderer.shared
-    private static let sharedAudioLooper = AudioLooper()
 
     @Environment(\.openWindow) var openWindow
 
     init() {
         // Restore state on app launch if it was previously active
-        if HeadphoneMotionManager.shared.shouldRestoreActiveState {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                HeadphoneMotionManager.shared.startUpdates()
-                Self.sharedAudioLooper.start()
-            }
-        }
+        HeadphoneMotionManager.shared.restoreIfNeeded()
 
-        // Set up icon updates
-        setupIconUpdates()
-    }
-
-    private func setupIconUpdates() {
-        // Update icon when motion data changes
-        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            let mm = HeadphoneMotionManager.shared
-            MenuBarIconRenderer.shared.update(
-                pitch: mm.currentPitch,
-                yaw: mm.currentYaw,
-                roll: mm.currentRoll,
-                isActive: mm.isActive && mm.isReceivingData && !mm.isLookingAway,
-                isConnected: mm.isConnected,
-                countdown: mm.countdownValue
-            )
-        }
+        // Icon follows the controller's published state
+        MenuBarIconRenderer.shared.bind(to: HeadphoneMotionManager.shared)
     }
 
     var body: some Scene {
@@ -51,34 +30,15 @@ struct AirNodApp: App {
 
             Toggle("Enable Head Tracking", isOn: Binding(
                 get: { motionManager.isActive },
-                set: { newValue in
-                    if newValue {
-                        motionManager.startUpdates()
-                        Self.sharedAudioLooper.start()
-                    } else {
-                        motionManager.stopUpdates()
-                        Self.sharedAudioLooper.stop()
-                    }
-                }
+                set: { $0 ? motionManager.startUpdates() : motionManager.stopUpdates() }
             ))
             .keyboardShortcut("a", modifiers: [.command, .option])
 
             Divider()
 
             // Dynamic status display
-            if !motionManager.isConnected {
-                Label("AirPods Not Connected", systemImage: "airpodspro")
-                    .foregroundColor(.secondary)
-            } else if !motionManager.isActive {
-                Label("Head Tracking Paused", systemImage: "pause.circle")
-            } else if !motionManager.isReceivingData {
-                Label("Waiting for Motion...", systemImage: "hourglass")
-            } else if motionManager.isLookingAway {
-                Label("Looking Away (Paused)", systemImage: "eye.slash")
-                    .foregroundColor(.secondary)
-            } else {
-                Label("Tracking Active", systemImage: "checkmark.circle.fill")
-            }
+            Label(motionManager.status.menuLabel, systemImage: motionManager.status.systemImage)
+                .foregroundColor(motionManager.status.menuColor)
 
             if !permissionsManager.isAccessibilityTrusted {
                 Label("Accessibility Required", systemImage: "exclamationmark.triangle")

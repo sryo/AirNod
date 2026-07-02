@@ -3,6 +3,7 @@
 import ApplicationServices
 import AppKit
 
+@MainActor
 final class PermissionsManager: ObservableObject {
     static let shared = PermissionsManager()
 
@@ -11,15 +12,32 @@ final class PermissionsManager: ObservableObject {
 
     init() {
         checkStatus()
-        startPolling()
+
+        // Catch permission changes made in System Settings while the app runs
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidBecomeActive),
+            name: NSApplication.didBecomeActiveNotification,
+            object: nil
+        )
     }
 
     deinit {
         timer?.invalidate()
     }
 
+    @objc private func applicationDidBecomeActive() {
+        checkStatus()
+    }
+
+    /// Re-checks trust and polls only while it remains denied
     func checkStatus() {
         isAccessibilityTrusted = AXIsProcessTrusted()
+        if isAccessibilityTrusted {
+            stopPolling()
+        } else {
+            startPolling()
+        }
     }
 
     func checkAndRequestAccessibility() {
@@ -29,14 +47,16 @@ final class PermissionsManager: ObservableObject {
         }
     }
 
-    func startPolling() {
-        timer?.invalidate()
+    private func startPolling() {
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.checkStatus()
+            MainActor.assumeIsolated {
+                self?.checkStatus()
+            }
         }
     }
 
-    func stopPolling() {
+    private func stopPolling() {
         timer?.invalidate()
         timer = nil
     }
