@@ -21,7 +21,13 @@ open AirNod.xcodeproj
 
 # Build from command line
 xcodebuild -project AirNod.xcodeproj -scheme AirNod build
+
+# Run unit tests (gesture-detection state machines)
+xcodebuild -project AirNod.xcodeproj -scheme AirNod test
 ```
+
+New source files require rerunning `xcodegen generate` — the project's
+source globs are resolved at generation time.
 
 ### Version Management
 
@@ -36,10 +42,14 @@ SwiftUI app with AppKit integration for menu bar.
 | File | Purpose |
 |------|---------|
 | `AirNodApp.swift` | SwiftUI App entry, MenuBarExtra with settings window |
-| `HeadphoneMotionManager.swift` | CMHeadphoneMotionManager wrapper, gesture detection, motion smoothing |
-| `MonitorManager.swift` | Multi-monitor support, per-monitor head position calibration |
-| `MenuBarIcon.swift` | Dynamic crosshair+dot icon showing real-time head position |
+| `HeadphoneMotionManager.swift` | CMHeadphoneMotionManager wrapper; runs the motion-processing pipeline |
+| `GestureDetectors.swift` | Pure, unit-tested gesture state machines (smoothing, scroll, clicks, headshake, sneeze guard) |
+| `MotionSettings.swift` | Single settings store: persistence, defaults, clamp ranges |
+| `MonitorManager.swift` | Multi-monitor support, per-monitor head position calibration keyed by display ID |
+| `TrackingStatus.swift` | Shared tracking-state labels/colors for menu and visualizer |
+| `MenuBarIcon.swift` | Dynamic crosshair+dot icon; re-renders only when quantized state changes |
 | `PreferencesView.swift` | Preferences with General, Permissions, About tabs |
+| `HeadVisualizerView.swift` / `FaceView.swift` | Head-position visualizer and its cartoon face |
 | `AudioLooper.swift` | Keeps AirPods motion session active via silent audio |
 
 ### Gesture Detection
@@ -56,7 +66,7 @@ SwiftUI app with AppKit integration for menu bar.
 - **Motion smoothing** with configurable sensitivity and thresholds
 - **Headshake detection** via velocity tracking
 - **Countdown timer** for recenter with visual feedback
-- **@MainActor** on UI-touching classes (inconsistently applied - needs review)
+- **@MainActor** on all stateful manager classes; motion/timer callbacks use `MainActor.assumeIsolated`
 
 ### Configuration
 
