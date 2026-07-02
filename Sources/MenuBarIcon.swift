@@ -34,7 +34,7 @@ struct MenuBarIconView: View {
             // Show countdown number
             Text("\(countdown)")
                 .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundColor(.black)
+                .foregroundColor(.primary)
                 .frame(width: size, height: size)
         } else {
             // Show crosshair
@@ -53,13 +53,13 @@ struct MenuBarIconView: View {
                 var vLine = Path()
                 vLine.move(to: CGPoint(x: center.x, y: center.y - lineLength))
                 vLine.addLine(to: CGPoint(x: center.x, y: center.y + lineLength))
-                context.stroke(vLine, with: .color(.black.opacity(lineOpacity)), style: lineStyle)
+                context.stroke(vLine, with: .color(.primary.opacity(lineOpacity)), style: lineStyle)
 
                 // Horizontal line
                 var hLine = Path()
                 hLine.move(to: CGPoint(x: center.x - lineLength, y: center.y))
                 hLine.addLine(to: CGPoint(x: center.x + lineLength, y: center.y))
-                context.stroke(hLine, with: .color(.black.opacity(lineOpacity)), style: lineStyle)
+                context.stroke(hLine, with: .color(.primary.opacity(lineOpacity)), style: lineStyle)
 
                 // Calculate dot position
                 let dotX = center.x + (isActive ? CGFloat(-yaw) * maxOffset : 0)
@@ -72,7 +72,7 @@ struct MenuBarIconView: View {
                     width: dotSize,
                     height: dotSize
                 )
-                context.fill(Circle().path(in: dotRect), with: .color(.black.opacity(dotOpacity)))
+                context.fill(Circle().path(in: dotRect), with: .color(.primary.opacity(dotOpacity)))
             }
             .frame(width: size, height: size)
         }
